@@ -27,7 +27,7 @@ exclude = [
 
 [dependencies]
 # Single-connector A*.
-heuristic-search = "0.2"
+heuristic-search = "0.4"
 # Pareto-optimal single-connector routes (NAMOA*dr).
 multiobjective-search = { version = "0.1", optional = true }
 
