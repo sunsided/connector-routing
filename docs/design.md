@@ -506,8 +506,12 @@ not available; implemented from secondary descriptions).
   the overlaps worse, so it is not in.
 - **Crossing reduction ignores capacities.** `pipeline::draw` reduces crossings after
   routing, and that can overfill channels again: on the same bench the overuse goes from 0 to
-  713, and the drawing keeps 728 overlapping pairs (9,661 before sub-unit gaps). Default: fewer
-  crossings win; `crossing_rounds = 0` keeps the channels within capacity.
+  514. It does not show in the drawing: 44 overlapping pairs remain, 70 without the
+  reduction. (It was 728 while the reduction could still turn routes sideways at their
+  ports.) Rejecting replacements that raise the overuse was tried on ten scenes with 200 and
+  300 connectors: the overuse stayed 0, but overlapping pairs went from 547 to 568 and
+  crossings rose by 1 %, so it is not in. `crossing_rounds = 0` keeps the channels within
+  capacity.
 - **Forced orders.** With obstacles, port-pinned segments can force orders that cost
   crossings beyond the combinatorial count. Default: hard geometric arcs win over soft
   orders; remaining cycles are broken deterministically.
