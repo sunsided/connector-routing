@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0](https://github.com/sunsided/connector-routing/compare/v0.1.2...v0.2.0) - 2026-12-13
+
+### Added
+
+- Add JavaScript bindings and publish them to npm ([#12](https://github.com/sunsided/connector-routing/pull/12))
+- Add JavaScript bindings and publish them to npm
+
+### Changed
+
+- Name the obstacle when it is removed twice
+- Test overfull channels at negative coordinates
+- Speed up the nudging solver about five times
+
+### Fixed
+
+- Fix the collapse of dense channels onto one line
+
 ## [0.1.2](https://github.com/sunsided/connector-routing/compare/v0.1.1...v0.1.2) - 2026-12-11
 
 ### Changed
