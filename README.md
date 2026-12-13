@@ -47,13 +47,6 @@ The drawing above is the output of `cargo run --example svg`.
 cargo add connector-routing
 ```
 
-Or in `Cargo.toml`:
-
-```toml
-[dependencies]
-connector-routing = "0.1"
-```
-
 For JavaScript and TypeScript, in browsers and Node, the same routers are on npm as
 [`@sunsided/connector-routing`](https://www.npmjs.com/package/@sunsided/connector-routing),
 compiled to WebAssembly. The source is in the directory
