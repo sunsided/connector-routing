@@ -97,7 +97,7 @@ assert_eq!(nudged.routes[0], [Point::new(20, 5), Point::new(60, 5)]);
 
 ## Performance
 
-On 192 boxes and 300 connectors (`cargo bench --bench routing`): the visibility graph has about 9,500 vertices and builds in 7 ms, global routing takes about 0.9 s, nudging 0.3 s, and the whole pipeline 1.3 s.
+On 192 boxes and 300 connectors (`cargo bench --bench routing`): the visibility graph has about 9,500 vertices and builds in 7 ms, global routing takes about 0.5 s, nudging 0.3 s, and the whole pipeline 1.9 s.
 
 ## MSRV
 

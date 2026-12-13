@@ -52,17 +52,38 @@ pub(crate) struct Solution {
     pub(crate) separation: Option<i64>,
 }
 
-/// A constraint arc of one component: the other end and the kind.
-type Arc = (Item, Kind);
+/// The other end of a constraint arc, resolved when its component is built.
+#[derive(Debug, Clone, Copy)]
+enum End {
+    /// A movable segment, by its index in [`Component::members`].
+    Member(usize),
+    /// The position of an item that does not move.
+    Fixed(i64),
+}
 
-/// One independent component of movable segments.
+impl End {
+    /// The position of this end, with the members at `positions`.
+    fn position(self, positions: &[i64]) -> i64 {
+        match self {
+            Self::Member(m) => positions[m],
+            Self::Fixed(x) => x,
+        }
+    }
+}
+
+/// A constraint arc of one component: the other end and the kind.
+type Arc = (End, Kind);
+
+/// One independent component of movable segments. Everything per member is indexed like
+/// `members`.
+#[derive(Default)]
 struct Component {
     /// Its segments in scan order.
     members: Vec<usize>,
     /// Incoming arcs per member.
-    incoming: BTreeMap<usize, Vec<Arc>>,
+    incoming: Vec<Vec<Arc>>,
     /// Outgoing arcs per member.
-    outgoing: BTreeMap<usize, Vec<Arc>>,
+    outgoing: Vec<Vec<Arc>>,
     /// Whether it has a segment-to-segment constraint.
     has_pairs: bool,
 }
@@ -100,30 +121,30 @@ impl Problem<'_> {
         let mut by_root: BTreeMap<usize, Component> = BTreeMap::new();
         let mut members: Vec<usize> = (0..n).filter(|&i| self.movable[i]).collect();
         members.sort_by_key(|&i| self.order[i]);
+        // The index of every movable segment within its component.
+        let mut index = alloc::vec![0; n];
         for i in members {
-            let r = root(&mut parent, i);
-            by_root
-                .entry(r)
-                .or_insert_with(|| Component {
-                    members: Vec::new(),
-                    incoming: BTreeMap::new(),
-                    outgoing: BTreeMap::new(),
-                    has_pairs: false,
-                })
-                .members
-                .push(i);
+            let comp = by_root.entry(root(&mut parent, i)).or_default();
+            index[i] = comp.members.len();
+            comp.members.push(i);
+            comp.incoming.push(Vec::new());
+            comp.outgoing.push(Vec::new());
         }
 
+        let end = |item: Item| match self.is_var(item) {
+            Some(i) => End::Member(index[i]),
+            None => End::Fixed((self.constant)(item)),
+        };
         for c in self.constraints {
             if let Some(b) = self.is_var(c.right) {
                 let comp = by_root.get_mut(&root(&mut parent, b)).expect("component");
-                comp.incoming.entry(b).or_default().push((c.left, c.kind));
+                comp.incoming[index[b]].push((end(c.left), c.kind));
                 comp.has_pairs |= c.kind == Kind::Segments;
             }
 
             if let Some(a) = self.is_var(c.left) {
                 let comp = by_root.get_mut(&root(&mut parent, a)).expect("component");
-                comp.outgoing.entry(a).or_default().push((c.right, c.kind));
+                comp.outgoing[index[a]].push((end(c.right), c.kind));
                 comp.has_pairs |= c.kind == Kind::Segments;
             }
         }
@@ -143,60 +164,46 @@ impl Problem<'_> {
 
     /// The leftmost feasible positions of `comp`'s members for gap `t`, or `None` if
     /// infeasible.
-    fn lowest(&self, comp: &Component, t: i64, relaxed: bool) -> Option<BTreeMap<usize, i64>> {
-        let mut lo: BTreeMap<usize, i64> = BTreeMap::new();
-        for &v in &comp.members {
-            let mut value = i64::MIN;
-            for &(from, kind) in comp.incoming.get(&v).map_or(&[][..], Vec::as_slice) {
-                let base = match self.is_var(from) {
-                    Some(u) => lo[&u],
-                    None => (self.constant)(from),
-                };
-                value = value.max(base + Self::gap(kind, t, relaxed));
+    fn lowest(comp: &Component, t: i64, relaxed: bool) -> Option<Vec<i64>> {
+        let mut lo: Vec<i64> = Vec::with_capacity(comp.members.len());
+        for (incoming, outgoing) in comp.incoming.iter().zip(&comp.outgoing) {
+            let value = incoming
+                .iter()
+                .map(|&(from, kind)| from.position(&lo) + Self::gap(kind, t, relaxed))
+                .max()
+                .unwrap_or(i64::MIN);
+            let blocked = outgoing.iter().any(|&(to, kind)| {
+                matches!(to, End::Fixed(x) if value + Self::gap(kind, t, relaxed) > x)
+            });
+            if blocked {
+                return None;
             }
 
-            lo.insert(v, value);
-        }
-
-        for &v in &comp.members {
-            for &(to, kind) in comp.outgoing.get(&v).map_or(&[][..], Vec::as_slice) {
-                if self.is_var(to).is_none()
-                    && lo[&v] + Self::gap(kind, t, relaxed) > (self.constant)(to)
-                {
-                    return None;
-                }
-            }
+            lo.push(value);
         }
 
         Some(lo)
     }
 
     /// The rightmost feasible positions of `comp`'s members for a feasible gap `t`.
-    fn highest(&self, comp: &Component, t: i64, relaxed: bool) -> BTreeMap<usize, i64> {
-        let mut hi: BTreeMap<usize, i64> = BTreeMap::new();
-        for &v in comp.members.iter().rev() {
-            let mut value = i64::MAX;
-            for &(to, kind) in comp.outgoing.get(&v).map_or(&[][..], Vec::as_slice) {
-                let base = match self.is_var(to) {
-                    Some(w) => hi[&w],
-                    None => (self.constant)(to),
-                };
-                value = value.min(base - Self::gap(kind, t, relaxed));
+    fn highest(comp: &Component, t: i64, relaxed: bool) -> Vec<i64> {
+        let mut hi = alloc::vec![i64::MAX; comp.members.len()];
+        for (m, outgoing) in comp.outgoing.iter().enumerate().rev() {
+            for &(to, kind) in outgoing {
+                hi[m] = hi[m].min(to.position(&hi) - Self::gap(kind, t, relaxed));
             }
-
-            hi.insert(v, value);
         }
 
         hi
     }
 
     /// The largest `t` in `[0, cap]` that is feasible, if any.
-    fn largest_gap(&self, comp: &Component, cap: i64, relaxed: bool) -> Option<i64> {
-        self.lowest(comp, 0, relaxed)?;
+    fn largest_gap(comp: &Component, cap: i64, relaxed: bool) -> Option<i64> {
+        Self::lowest(comp, 0, relaxed)?;
         let (mut good, mut bad) = (0, cap + 1);
         while bad - good > 1 {
             let mid = good + (bad - good) / 2;
-            if self.lowest(comp, mid, relaxed).is_some() {
+            if Self::lowest(comp, mid, relaxed).is_some() {
                 good = mid;
             } else {
                 bad = mid;
@@ -260,22 +267,16 @@ impl Problem<'_> {
                 *separation = Some(separation.map_or(t, |s: i64| s.min(t)));
             }
 
-            let lo = self
-                .lowest(&comp, t, relaxed)
-                .expect("the chosen gap is feasible");
-            let hi = self.highest(&comp, t, relaxed);
+            let lo = Self::lowest(&comp, t, relaxed).expect("the chosen gap is feasible");
+            let hi = Self::highest(&comp, t, relaxed);
             if t < cap && comp.has_pairs {
                 // Place the bottleneck (the members with the least slack) and leave the
                 // others for the next round.
-                let least = comp
-                    .members
-                    .iter()
-                    .map(|v| hi[v] - lo[v])
-                    .min()
-                    .unwrap_or(0);
-                for &v in &comp.members {
-                    if hi[&v] - lo[&v] == least {
-                        position[v] = (lo[&v] + hi[&v]).div_euclid(2);
+                let slack = || lo.iter().zip(&hi).map(|(l, h)| h - l);
+                let least = slack().min().unwrap_or(0);
+                for ((&v, &l), s) in comp.members.iter().zip(&lo).zip(slack()) {
+                    if s == least {
+                        position[v] = l + s.div_euclid(2);
                         finished.push(v);
                     }
                 }
@@ -326,22 +327,22 @@ impl Problem<'_> {
         &self,
         comp: &Component,
         gap: (i64, bool),
-        (lo, hi): (&BTreeMap<usize, i64>, &BTreeMap<usize, i64>),
+        (lo, hi): (&[i64], &[i64]),
         position: &mut [i64],
     ) {
-        let anchored_low = self.anchored(comp, true);
-        let anchored_high = self.anchored(comp, false);
+        let anchored_low = Self::anchored(comp, true);
+        let anchored_high = Self::anchored(comp, false);
         if self.project {
             self.project_component(comp, gap, (lo, hi), anchored_low && anchored_high, position);
             return;
         }
 
-        for (&v, &l) in lo {
+        for ((&v, &l), &h) in comp.members.iter().zip(lo).zip(hi) {
             // Bounded on both sides: centred. Open on one side: packed against the
             // anchored side (routes outside the scene hug it). Free: placed below.
             position[v] = match (anchored_low, anchored_high) {
-                (true, true) => (l + hi[&v]).div_euclid(2),
-                (false, true) => hi[&v],
+                (true, true) => (l + h).div_euclid(2),
+                (false, true) => h,
                 _ => l,
             };
         }
@@ -360,50 +361,45 @@ impl Problem<'_> {
         &self,
         comp: &Component,
         (t, relaxed): (i64, bool),
-        (lo, hi): (&BTreeMap<usize, i64>, &BTreeMap<usize, i64>),
+        (lo, hi): (&[i64], &[i64]),
         bounded: bool,
         position: &mut [i64],
     ) {
-        let mut index: BTreeMap<Item, usize> = BTreeMap::new();
-        let mut desired = Vec::new();
-        let mut fixed = Vec::new();
-        for &v in &comp.members {
-            index.insert(Item::Segment(v), desired.len());
-            let middle = (lo[&v] + hi[&v]).div_euclid(2);
+        // Nodes: the members, then the distinct fixed positions.
+        let mut desired: Vec<Option<i64>> = Vec::with_capacity(comp.members.len());
+        for ((&v, &l), &h) in comp.members.iter().zip(lo).zip(hi) {
             desired.push(Some(if bounded && self.zig[v] {
-                middle
+                (l + h).div_euclid(2)
             } else {
                 self.current[v]
             }));
-            fixed.push(0);
         }
 
-        let mut node = |item: Item, desired: &mut Vec<Option<i64>>, fixed: &mut Vec<i64>| {
-            *index.entry(item).or_insert_with(|| {
+        let mut fixed = alloc::vec![0; desired.len()];
+        let mut fixed_nodes: BTreeMap<i64, usize> = BTreeMap::new();
+        let mut node = |end: End| match end {
+            End::Member(m) => m,
+            End::Fixed(x) => *fixed_nodes.entry(x).or_insert_with(|| {
                 desired.push(None);
-                fixed.push((self.constant)(item));
-                desired.len() - 1
-            })
+                fixed.push(x);
+                fixed.len() - 1
+            }),
         };
         let mut arcs = Vec::new();
-        for &v in &comp.members {
-            for &(from, kind) in comp.incoming.get(&v).map_or(&[][..], Vec::as_slice) {
-                let left = node(from, &mut desired, &mut fixed);
-                let right = node(Item::Segment(v), &mut desired, &mut fixed);
+        for m in 0..comp.members.len() {
+            for &(from, kind) in &comp.incoming[m] {
                 arcs.push(super::vpsc::Arc {
-                    left,
-                    right,
+                    left: node(from),
+                    right: m,
                     gap: Self::gap(kind, t, relaxed),
                 });
             }
 
-            for &(to, kind) in comp.outgoing.get(&v).map_or(&[][..], Vec::as_slice) {
-                if self.is_var(to).is_none() {
-                    let left = node(Item::Segment(v), &mut desired, &mut fixed);
-                    let right = node(to, &mut desired, &mut fixed);
+            for &(to, kind) in &comp.outgoing[m] {
+                if matches!(to, End::Fixed(_)) {
                     arcs.push(super::vpsc::Arc {
-                        left,
-                        right,
+                        left: m,
+                        right: node(to),
                         gap: Self::gap(kind, t, relaxed),
                     });
                 }
@@ -411,17 +407,14 @@ impl Problem<'_> {
         }
 
         let projected = super::vpsc::project(&desired, &fixed, &arcs);
-        for &v in &comp.members {
-            let mut x = projected[index[&Item::Segment(v)]].max(lo[&v]);
-            for &(from, kind) in comp.incoming.get(&v).map_or(&[][..], Vec::as_slice) {
-                let base = match self.is_var(from) {
-                    Some(u) => position[u],
-                    None => (self.constant)(from),
-                };
-                x = x.max(base + Self::gap(kind, t, relaxed));
-            }
-
-            position[v] = x.min(hi[&v]);
+        let mut placed: Vec<i64> = Vec::with_capacity(comp.members.len());
+        for (m, &v) in comp.members.iter().enumerate() {
+            let low = comp.incoming[m]
+                .iter()
+                .map(|&(from, kind)| from.position(&placed) + Self::gap(kind, t, relaxed))
+                .fold(projected[m].max(lo[m]), i64::max);
+            placed.push(low.min(hi[m]));
+            position[v] = placed[m];
         }
     }
 
@@ -429,18 +422,18 @@ impl Problem<'_> {
     /// gap too if it reaches the separation, else the largest gap with obstacles allowed
     /// to touch.
     fn choose_gap(&self, comp: &Component) -> (i64, bool, i64) {
-        let bounded = self.anchored(comp, true) && self.anchored(comp, false);
+        let bounded = Self::anchored(comp, true) && Self::anchored(comp, false);
         let cap = if bounded && !self.project {
             self.max_separation
         } else {
             self.separation
         };
-        let strict = self.largest_gap(comp, cap, false).unwrap_or(0);
+        let strict = Self::largest_gap(comp, cap, false).unwrap_or(0);
         if strict >= self.separation.min(cap) {
             return (strict, false, cap);
         }
 
-        let relaxed = self.largest_gap(comp, cap, true).unwrap_or(0);
+        let relaxed = Self::largest_gap(comp, cap, true).unwrap_or(0);
         if relaxed > strict {
             (relaxed, true, cap)
         } else {
@@ -450,32 +443,20 @@ impl Problem<'_> {
 
     /// Whether some member is constrained by an obstacle or a fixed segment on the low
     /// (`low = true`) or high side, so the component is anchored there.
-    fn anchored(&self, comp: &Component, low: bool) -> bool {
+    fn anchored(comp: &Component, low: bool) -> bool {
         let arcs = if low { &comp.incoming } else { &comp.outgoing };
-        arcs.values()
+        arcs.iter()
             .flatten()
-            .any(|&(item, kind)| kind != Kind::Wall && self.is_var(item).is_none())
+            .any(|&(end, kind)| kind != Kind::Wall && matches!(end, End::Fixed(_)))
     }
 
     /// Places a component that only walls bound: the leftmost solution shifted as close
     /// to the current position of its first member as the slack allows.
-    fn float(
-        &self,
-        comp: &Component,
-        lo: &BTreeMap<usize, i64>,
-        hi: &BTreeMap<usize, i64>,
-        position: &mut [i64],
-    ) {
-        let first = comp.members[0];
-        let slack = comp
-            .members
-            .iter()
-            .map(|v| hi[v] - lo[v])
-            .min()
-            .unwrap_or(0);
-        let shift = (self.current[first] - lo[&first]).clamp(0, slack.max(0));
-        for &v in &comp.members {
-            position[v] = lo[&v] + shift;
+    fn float(&self, comp: &Component, lo: &[i64], hi: &[i64], position: &mut [i64]) {
+        let slack = lo.iter().zip(hi).map(|(l, h)| h - l).min().unwrap_or(0);
+        let shift = (self.current[comp.members[0]] - lo[0]).clamp(0, slack.max(0));
+        for (&v, &l) in comp.members.iter().zip(lo) {
+            position[v] = l + shift;
         }
     }
 }
