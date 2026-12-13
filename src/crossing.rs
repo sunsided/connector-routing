@@ -217,8 +217,9 @@ fn sharing_pairs(routes: &[Route]) -> BTreeSet<(usize, usize)> {
 
 /// Reduces crossings: whenever two routes must cross more than once, the section of one
 /// between their first and last shared vertex is replaced by the corresponding section
-/// of the other, if the result is a simple path and strictly lowers that route's total
-/// crossing count. Repeats until nothing improves or `max_rounds` is reached.
+/// of the other, if the result is a simple path, keeps the directions at that route's ends
+/// and strictly lowers its total crossing count. Repeats until nothing improves or
+/// `max_rounds` is reached.
 ///
 /// Returns the number of replacements. Replaced routes are rebuilt with their cost under
 /// `weights`; they may be longer.
@@ -280,7 +281,8 @@ fn round(graph: &RoutingGraph, routes: &[Route]) -> Vec<(usize, Vec<VertexId>)> 
 
 /// The new vertices of route `i` with its section between the first and last vertex
 /// shared with route `j` replaced by `j`'s section, if they cross more than once and
-/// that lowers `i`'s total crossings while keeping it a simple path.
+/// that lowers `i`'s total crossings while keeping it a simple path that leaves and enters
+/// its ports in the same directions.
 fn replacement(
     graph: &RoutingGraph,
     indexed: &[Indexed<'_>],
@@ -307,7 +309,7 @@ fn replacement(
     let mut candidate = a[..first].to_vec();
     candidate.append(&mut section);
     candidate.extend_from_slice(&a[last + 1..]);
-    if !is_simple(&candidate) {
+    if !is_simple(&candidate) || end_directions(graph, &candidate) != end_directions(graph, a) {
         return None;
     }
 
@@ -335,6 +337,15 @@ fn replacement(
         .sum();
 
     (after < before).then_some(candidate)
+}
+
+/// The directions of the first and the last step of `path`, `None` if it has no step.
+fn end_directions(graph: &RoutingGraph, path: &[VertexId]) -> Option<(Direction, Direction)> {
+    let (&[first, second, ..], &[.., before, last]) = (path, path) else {
+        return None;
+    };
+
+    Some((dir(graph, first, second), dir(graph, before, last)))
 }
 
 /// Whether no vertex repeats.

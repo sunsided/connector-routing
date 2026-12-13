@@ -403,9 +403,13 @@ impl Cdt {
     /// them) by flipping the edges that cross it, then marks it constrained.
     fn recover(&mut self, u: u32, w: u32) -> Result<(), Error> {
         let (pu, pw) = (self.points[u as usize], self.points[w as usize]);
-        for _ in 0..=16 * self.triangles.len() {
+        for flips in 0..=16 * self.triangles.len() {
             if self.mark_edge(u, w) {
-                self.relegalize();
+                // Without a flip, every edge is as Delaunay as before.
+                if flips > 0 {
+                    self.relegalize();
+                }
+
                 return Ok(());
             }
 
@@ -521,7 +525,16 @@ fn between(a: Point, b: Point, p: Point) -> bool {
 }
 
 /// Whether segments `a b` and `p q` cross at a point interior to both.
-fn properly_cross(a: Point, b: Point, p: Point, q: Point) -> bool {
+pub(crate) fn properly_cross(a: Point, b: Point, p: Point, q: Point) -> bool {
+    // Cheap reject: most pairs are far apart.
+    if a.x.max(b.x) < p.x.min(q.x)
+        || p.x.max(q.x) < a.x.min(b.x)
+        || a.y.max(b.y) < p.y.min(q.y)
+        || p.y.max(q.y) < a.y.min(b.y)
+    {
+        return false;
+    }
+
     let d1 = orient(a, b, p).signum();
     let d2 = orient(a, b, q).signum();
     let d3 = orient(p, q, a).signum();

@@ -105,6 +105,7 @@ mod route;
 mod scene;
 mod search;
 pub mod sleeve;
+mod union_find;
 
 /// Doctests for the code examples in README.md (not part of the API).
 #[cfg(doctest)]

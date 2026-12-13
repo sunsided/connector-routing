@@ -616,7 +616,7 @@ fn scan_ranks(objects: &[Object], count: usize) -> Vec<usize> {
 }
 
 /// The region walls along `position_axis`: the extent of the graph, obstacles and
-/// segments, grown by enough room for every segment at the separation.
+/// segments, grown by enough room for every segment at the separation, but within `i32`.
 fn walls(
     graph: &RoutingGraph,
     obstacles: &[Rect],
@@ -637,7 +637,10 @@ fn walls(
     let count = i64::try_from(segments.list.len()).unwrap_or(i64::MAX / 4);
     let margin = i64::from(config.separation.max(1)) * (count + 2);
 
-    (lo.saturating_sub(margin), hi.saturating_add(margin))
+    (
+        lo.saturating_sub(margin).max(i64::from(i32::MIN)),
+        hi.saturating_add(margin).min(i64::from(i32::MAX)),
+    )
 }
 
 /// The order requirements between horizontal segments that touch end to end at a

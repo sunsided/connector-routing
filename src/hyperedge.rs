@@ -28,6 +28,7 @@ use crate::graph::{RoutingGraph, VertexId};
 use crate::nets::Net;
 use crate::scene::{PortId, Scene};
 use crate::search::{Objective, Weights};
+use crate::union_find::find;
 
 mod improve;
 
@@ -266,6 +267,9 @@ fn from_edges(
 }
 
 /// Builds the tree from the separated edges it uses, pruning non-terminal leaves.
+///
+/// Both nodes of a separated vertex become one graph vertex, which can close a cycle; the
+/// edge that would do so is dropped.
 fn finish(
     graph: &RoutingGraph,
     separated: &Separated<'_>,
@@ -273,9 +277,12 @@ fn finish(
     improve: Option<Weights>,
 ) -> Tree {
     let mut graph_edges: BTreeSet<(VertexId, VertexId)> = BTreeSet::new();
+    let mut parent: Vec<usize> = (0..graph.capacity()).collect();
     for &(a, b) in edges {
         let (va, vb) = (vertex(a), vertex(b));
-        if va != vb {
+        let (ra, rb) = (find(&mut parent, va.index()), find(&mut parent, vb.index()));
+        if ra != rb {
+            parent[ra] = rb;
             let (lo, hi) = if graph.point(va) < graph.point(vb) {
                 (va, vb)
             } else {
@@ -285,40 +292,13 @@ fn finish(
         }
     }
 
-    prune_leaves(&mut graph_edges, &separated.terminals);
+    let terminals: Vec<VertexId> = separated.terminals.keys().copied().collect();
+    improve::prune(graph, &mut graph_edges, &terminals);
     if let Some(weights) = improve {
-        let terminals: Vec<VertexId> = separated.terminals.keys().copied().collect();
         improve::improve(graph, &mut graph_edges, &terminals, weights, 1000);
     }
 
-    from_edges(
-        graph,
-        graph_edges,
-        separated.terminals.keys().copied().collect(),
-    )
-}
-
-/// Removes leaves that are not terminals until none is left.
-fn prune_leaves(
-    edges: &mut BTreeSet<(VertexId, VertexId)>,
-    terminals: &BTreeMap<VertexId, DirSet>,
-) {
-    loop {
-        let mut degree: BTreeMap<VertexId, usize> = BTreeMap::new();
-        for &(a, b) in edges.iter() {
-            *degree.entry(a).or_default() += 1;
-            *degree.entry(b).or_default() += 1;
-        }
-
-        let before = edges.len();
-        edges.retain(|&(a, b)| {
-            let leaf = |v: VertexId| degree[&v] == 1 && !terminals.contains_key(&v);
-            !(leaf(a) || leaf(b))
-        });
-        if edges.len() == before {
-            return;
-        }
-    }
+    from_edges(graph, graph_edges, terminals)
 }
 
 /// One sub-route of the interleaved heuristic: its separated edges, nodes and terminals.
@@ -635,14 +615,4 @@ fn sequential(separated: &Separated<'_>) -> Option<BTreeSet<(Node, Node)>> {
     }
 
     (joined == terminals.len()).then_some(edges)
-}
-
-/// Union-find root of `i`, with path halving.
-fn find(parent: &mut [usize], mut i: usize) -> usize {
-    while parent[i] != i {
-        parent[i] = parent[parent[i]];
-        i = parent[i];
-    }
-
-    i
 }

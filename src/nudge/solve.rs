@@ -11,6 +11,8 @@
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
+use crate::union_find::find;
+
 use super::constraints::{Constraint, Item, Kind};
 
 /// The lattice steps per unit when a component is refined ([`Problem::refine`]): fine
@@ -88,16 +90,6 @@ struct Component {
     has_pairs: bool,
 }
 
-/// Union-find root of `i`, with path halving.
-fn root(parent: &mut [usize], mut i: usize) -> usize {
-    while parent[i] != i {
-        parent[i] = parent[parent[i]];
-        i = parent[i];
-    }
-
-    i
-}
-
 impl Problem<'_> {
     /// Whether item `item` is a movable segment.
     fn is_var(&self, item: Item) -> Option<usize> {
@@ -113,7 +105,7 @@ impl Problem<'_> {
         let mut parent: Vec<usize> = (0..n).collect();
         for c in self.constraints {
             if let (Some(a), Some(b)) = (self.is_var(c.left), self.is_var(c.right)) {
-                let (ra, rb) = (root(&mut parent, a), root(&mut parent, b));
+                let (ra, rb) = (find(&mut parent, a), find(&mut parent, b));
                 parent[ra] = rb;
             }
         }
@@ -124,7 +116,7 @@ impl Problem<'_> {
         // The index of every movable segment within its component.
         let mut index = alloc::vec![0; n];
         for i in members {
-            let comp = by_root.entry(root(&mut parent, i)).or_default();
+            let comp = by_root.entry(find(&mut parent, i)).or_default();
             index[i] = comp.members.len();
             comp.members.push(i);
             comp.incoming.push(Vec::new());
@@ -137,13 +129,13 @@ impl Problem<'_> {
         };
         for c in self.constraints {
             if let Some(b) = self.is_var(c.right) {
-                let comp = by_root.get_mut(&root(&mut parent, b)).expect("component");
+                let comp = by_root.get_mut(&find(&mut parent, b)).expect("component");
                 comp.incoming[index[b]].push((end(c.left), c.kind));
                 comp.has_pairs |= c.kind == Kind::Segments;
             }
 
             if let Some(a) = self.is_var(c.left) {
-                let comp = by_root.get_mut(&root(&mut parent, a)).expect("component");
+                let comp = by_root.get_mut(&find(&mut parent, a)).expect("component");
                 comp.outgoing[index[a]].push((end(c.right), c.kind));
                 comp.has_pairs |= c.kind == Kind::Segments;
             }

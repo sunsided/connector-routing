@@ -288,7 +288,10 @@ export interface PolylineOptions {
   segmentPenalty?: number;
   /** The weight of the cost of sharp bends. Default: 0. */
   anglePenalty?: number;
-  /** The cost of crossing another route. Default: 0. */
+  /**
+   * The cost of crossing another route. Above 0, routing is much slower: seconds instead of
+   * milliseconds for hundreds of connectors. Default: 0.
+   */
   crossingPenalty?: number;
   /** Skip bends that cannot be part of a shortest route. Default: `true`. */
   hiddenRegionPruning?: boolean;

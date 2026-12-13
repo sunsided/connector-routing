@@ -275,3 +275,50 @@ fn polyline_endpoint_covered_later_has_no_route() {
         assert_eq!(router.route(id), None);
     }
 }
+
+/// Regression: with a crossing penalty, the cheapest route may turn away from an obstacle
+/// to avoid a crossing, so hidden-region pruning must be off.
+#[test]
+fn pruning_keeps_crossing_costs_minimal() {
+    let cost = |hidden_region_pruning| {
+        let mut router = PolylineRouter::new(Config {
+            crossing_penalty: 10,
+            hidden_region_pruning,
+            ..Config::default()
+        });
+        for rect in [Rect::new(2, 16, 14, 20), Rect::new(22, 15, 38, 32)] {
+            router.add_obstacle(rect).unwrap();
+        }
+
+        [
+            ((17, 11), (18, 20)),
+            ((20, 11), (5, 22)),
+            ((3, 1), (23, 43)),
+        ]
+        .map(|(a, b)| {
+            let id = router
+                .add_connector(Point::new(a.0, a.1), Point::new(b.0, b.1))
+                .unwrap();
+            router.cost(id).unwrap()
+        })
+    };
+    assert_eq!(cost(true), cost(false));
+}
+
+/// Ids of removed obstacles and connectors are never used again.
+#[test]
+fn polyline_ids_are_not_reused() {
+    let mut router = PolylineRouter::new(Config::default());
+    let rect = Rect::new(0, 0, 10, 10);
+    let (a, b) = (Point::new(-5, 5), Point::new(15, 5));
+    let obstacle = router.add_obstacle(rect).unwrap().0;
+    let connector = router.add_connector(a, b).unwrap();
+    router.remove_obstacle(obstacle).unwrap();
+    router.remove_connector(connector);
+
+    assert_ne!(router.add_obstacle(rect).unwrap().0, obstacle);
+    assert_ne!(router.add_connector(a, b).unwrap(), connector);
+    assert!(router.remove_obstacle(obstacle).is_err());
+    assert_eq!(router.route(connector), None);
+    assert!(!router.reroute(connector));
+}

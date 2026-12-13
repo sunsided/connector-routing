@@ -211,7 +211,7 @@ fn shift(
 }
 
 /// Removes non-terminal leaves until none is left.
-fn prune(graph: &RoutingGraph, edges: &mut Edges, terminals: &[VertexId]) {
+pub(crate) fn prune(graph: &RoutingGraph, edges: &mut Edges, terminals: &[VertexId]) {
     loop {
         let arms = arms(graph, edges);
         let before = edges.len();

@@ -32,6 +32,13 @@ fn connects(tree: &Tree, terminals: &[VertexId]) -> bool {
     terminals.iter().all(|t| seen.contains(t))
 }
 
+/// Whether `tree`, known to be connected, has no cycle.
+fn is_tree(tree: &Tree) -> bool {
+    let vertices: BTreeSet<VertexId> = tree.edges.iter().flat_map(|&(a, b)| [a, b]).collect();
+
+    vertices.len() == tree.edges.len() + 1
+}
+
 /// Whether the nudged segments of one net form a connected set touching every
 /// terminal point.
 fn nudged_connected(segments: &[(Point, Point)], terminals: &[Point]) -> bool {
@@ -114,6 +121,10 @@ proptest! {
             let better = route_with(&scene, &ids, weighted, heuristic, true).unwrap();
             let plain = route_with(&scene, &ids, weighted, heuristic, false).unwrap();
             prop_assert!(better.length + 7 * u64::from(better.bends) <= plain.length + 7 * u64::from(plain.bends));
+            for tree in [&tree, &raw, &better, &plain] {
+                prop_assert!(is_tree(tree), "{:?} has no cycle", heuristic);
+            }
+
             prop_assert!(connects(&better, &terminals));
             prop_assert!(connects(&tree, &terminals), "{:?} connects", heuristic);
             prop_assert!(tree.length <= mst, "{:?}: {} <= {}", heuristic, tree.length, mst);
@@ -191,4 +202,21 @@ fn shifting_shortens_an_unbalanced_trunk() {
         &better,
         &[ids[0], ids[1], ids[2]].map(|id| scene.port_vertex(id).unwrap())
     ));
+}
+
+/// Regression: two nodes of the separated graph can be one vertex of the routing graph, so
+/// a tree over the former can close a cycle in the latter.
+#[test]
+fn sequential_tree_has_no_cycle() {
+    let ports = [(0, 5), (7, 0), (8, 6)].map(|(x, y)| Port::free(Point::new(x, y)));
+    let scene = Scene::build([], ports).unwrap();
+    let ids: Vec<_> = scene.ports().map(|(id, _)| id).collect();
+    let terminals: Vec<VertexId> = ids
+        .iter()
+        .map(|&id| scene.port_vertex(id).unwrap())
+        .collect();
+    let objective = Objective::default();
+    let tree = route_with(&scene, &ids, objective, Heuristic::Sequential, false).unwrap();
+    assert!(is_tree(&tree), "{:?}", tree.edges);
+    assert!(connects(&tree, &terminals));
 }
