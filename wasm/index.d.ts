@@ -72,11 +72,8 @@ export interface Route {
 export interface RouteOptions {
   /** Default: `"shortestThenFewestBends"`. */
   objective?: Objective;
-  /**
-   * `"visibility"` finds the best route. `"oneBend"` only looks at routes that hug the boxes;
-   * it can miss the best one and is slower. Default: `"visibility"`.
-   */
-  search?: "visibility" | "oneBend";
+  /** The only search. Default: `"visibility"`. */
+  search?: "visibility";
 }
 
 /** How many connectors share the space between the boxes. */

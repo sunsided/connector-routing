@@ -139,7 +139,7 @@ fn benches(c: &mut Criterion) {
     any_angle(c, &rects);
 }
 
-/// Single-connector searches for `connector`: A* over the OVG and the 1-bend graph.
+/// The single-connector search for `connector`: A* over the OVG.
 fn single_routes(
     group: &mut BenchmarkGroup<'_, WallTime>,
     scene: &Scene,
@@ -153,18 +153,6 @@ fn single_routes(
                 connector.target,
                 Objective::default(),
                 Search::Ovg,
-            )
-            .unwrap()
-        });
-    });
-    group.bench_function("single_route_one_bend", |b| {
-        b.iter(|| {
-            route(
-                scene,
-                connector.source,
-                connector.target,
-                Objective::default(),
-                Search::OneBend,
             )
             .unwrap()
         });

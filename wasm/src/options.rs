@@ -59,8 +59,6 @@ enum SearchOption {
     /// [`Search::Ovg`].
     #[default]
     Visibility,
-    /// [`Search::OneBend`].
-    OneBend,
 }
 
 /// The options for a single route.
@@ -79,7 +77,6 @@ impl RouteOptions {
     pub fn search(self) -> Search {
         match self.search {
             SearchOption::Visibility => Search::Ovg,
-            SearchOption::OneBend => Search::OneBend,
         }
     }
 }

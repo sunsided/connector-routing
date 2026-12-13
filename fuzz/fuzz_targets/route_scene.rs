@@ -88,15 +88,6 @@ impl Bytes<'_> {
             },
         }
     }
-
-    /// A search strategy.
-    fn search(&mut self) -> Search {
-        if self.byte() % 2 == 0 {
-            Search::Ovg
-        } else {
-            Search::OneBend
-        }
-    }
 }
 
 /// Builds a scene from the input; rejected obstacles and ports are skipped.
@@ -139,8 +130,9 @@ fuzz_target!(|data: &[u8]| {
     for &(source, from) in &ports {
         for &(target, to) in &ports {
             let objective = bytes.objective();
-            let search = bytes.search();
-            if let Ok(route) = connector_routing::route(&scene, source, target, objective, search) {
+            if let Ok(route) =
+                connector_routing::route(&scene, source, target, objective, Search::Ovg)
+            {
                 assert_valid(&route, from, to, &obstacles);
             }
         }

@@ -6,9 +6,9 @@ minimising length, bends, crossings and overlaps. The crate covers the whole cha
 the routing graph to final, separated geometry, in three route styles:
 
 1. **Orthogonal** (the main style): the orthogonal visibility graph (OVG) of Wybrow,
-   Marriott and Stuckey (2009), single-connector A* over `(vertex, direction)`, the
-   1-bend visibility graph of Marriott, Stuckey and Wybrow (2014), global routing with
-   PathFinder negotiated congestion, path ordering, crossing reduction and nudging.
+   Marriott and Stuckey (2009), single-connector A* over `(vertex, direction)`, global
+   routing with PathFinder negotiated congestion, path ordering, crossing reduction and
+   nudging.
 2. **Sleeve** (smooth, any-angle): a constrained Delaunay triangulation of the free
    space, Dijkstra over its dual graph and the funnel algorithm (arXiv 2605.17498).
 3. **Poly-line** (any-angle, shortest): the visibility graph over obstacle corners with
@@ -156,7 +156,7 @@ target exactly on the perpendicular line through the current vertex (`D0` not in
 
 Deviations from the paper: the paper prunes left/right neighbours whose visibility line
 "neither passes right by an obstacle nor contains the target"; we keep every neighbour
-(exactness first, and the 1-bend graph below removes the redundancy properly). The
+(exactness first). The
 paper breaks ties by a time stamp, preferring the newest entry and the order straight,
 right, left; `heuristic_search` breaks ties by larger `g`, then first in, first out, and
 we generate straight, then right, then left. Both are deterministic.
@@ -164,35 +164,6 @@ we generate straight, then right, then left. Both are deterministic.
 The cost model `f(length, bends)` of the paper is any monotone function; we support the
 weighted sum and, as exact lexicographic objectives, "shortest, then fewest bends" and
 "fewest bends, then shortest" (weights derived from bounds on the other term).
-
-### 1-bend visibility graph (Marriott et al. 2014)
-
-Nodes are `(interesting point, direction)` pairs: obstacle corners with a direction that
-runs along one of the corner's sides, and ports. An edge joins two nodes when an
-orthogonal path with one bend (or none) connects them, leaving the first node in its
-direction and hitting the second node's corner from outside. By the paper's Theorems 1
-and 2 every optimal route has a topologically equivalent obstacle-hugging route of the
-same length and bends, whose intermediate segments each pass a supporting corner, so
-searching over 1-bend edges between supports is exact for the length-and-bends cost.
-
-We generate the 1-bend successors lazily by walking the OVG rays from a node, so the
-quadratic edge set is never stored. Two details the paper leaves implicit are needed even
-for simple cases: the second leg of an edge may have zero length (the support vertex can
-be the bend point itself, as in a U-turn around a box), and a node reached that way must
-not bend again in place. Nodes next to the ports cover turns that port directions force
-without a supporting obstacle.
-
-**Result of the test (not the default).** With free port directions the 1-bend search
-matched brute force on every lattice instance tested. With ports on obstacle sides it
-does not: the regression `one_bend_misses_slit_between_touching_boxes` has an optimum of
-length 20 with 6 bends that leaves the port, turns back into a slit between touching
-boxes and squeezes through it, turning where no corner supports the segment; the 1-bend
-search returns length 38 with 4 bends. Its routes are always valid and never cheaper than
-the optimum, and it falls back to the OVG search when it finds nothing. It is also not
-faster in this lazy form (about 70 times slower than the OVG A* in the benchmark: each
-expansion walks whole rays and their perpendiculars). So `Search::Ovg` is the default and
-`Search::OneBend` is opt-in. Theorem 1 covers pure length-and-bends only in any case;
-PathFinder searches the OVG.
 
 ### Brute-force oracle
 
@@ -500,7 +471,7 @@ not available; implemented from secondary descriptions).
 | same | ordering of shared edges: pseudo directions, Theorems 3 and 4 | checked; pseudo directions as in the paper, order by walk comparator instead of `L ++ S ++ R`; theorems tested |
 | same | nudging: separation constraints by scan line | checked |
 | same | nudging: VPSC projection to desired positions | checked against the paper's description; both placements built, spreading default |
-| Marriott, Stuckey, Wybrow, *Seeing Around Corners*, Diagrams 2014 | obstacle-hugging routes, 1-bend visibility graph | checked; lazy edges; not exact in tests, so opt-in, not default |
+| Marriott, Stuckey, Wybrow, *Seeing Around Corners*, Diagrams 2014 | obstacle-hugging routes, 1-bend visibility graph | checked; built, then removed: not exact in tests and slower |
 | Wybrow, Marriott, Stuckey, *Orthogonal Hyperedge Routing*, Diagrams 2012 | hyperedge Heuristics 1 and 2 (Fig. 6), local improvement | checked; segment shifting subsumes junction moving |
 | Wybrow, Marriott, Stuckey, *Incremental Connector Routing*, GD 2005 | poly-line visibility graph, invisibility graph, removal pruning, hidden regions | checked; hidden-region pruning only without bend and crossing costs |
 | Dwyer, Marriott, Wybrow, *Integrating Edge Routing into Force-Directed Layout*, GD 2006 | exported topology constraints, crossing counting on shared paths | checked (routing parts only) |
@@ -517,8 +488,9 @@ not available; implemented from secondary descriptions).
 
 ## Open questions (with the defaults taken)
 
-- **1-bend search as default.** Not exact in tests (a slit between touching boxes), and
-  slower than the OVG search in the lazy form here. Default: OVG search; 1-bend opt-in.
+- **No 1-bend search.** It was built and removed: not exact in tests (on a slit between
+  touching boxes it found length 38 with 4 bends, the optimum is 20 with 6), and in its
+  lazy form about 70 times slower than the OVG search.
 - **Port stubs and frame.** Additions to the paper's graph, needed for exactness with
   port directions. Default: on; they add up to nine interesting points per port.
 - **Nudging placement.** Spreading (max gap plus midpoint, 2309.01671) is the default;

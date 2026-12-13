@@ -58,7 +58,6 @@ Orthogonal routing:
 
 - Exact geometry, routing graph, orthogonal visibility graph (Wybrow, Marriott and Stuckey 2009) with a routing frame and port stubs, incremental updates for added, moved and removed obstacles and ports
 - Single connector: A* over `(vertex, heading)` with an exact free-space bend estimate; weighted and exact lexicographic length/bend objectives; checked against brute force on the unit grid
-- 1-bend visibility graph search (Marriott, Stuckey and Wybrow 2014), opt-in: tests show it is not exact in general, so the OVG search is the default
 - Global routing: PathFinder negotiated congestion over channel capacities, rip-up and reroute, crossing penalties, deterministic net order
 - Reports of the connectors a scene change invalidates or may improve
 - Path ordering in shared channels, required crossings, crossing reduction, crossing points of finished routes (for drawing hops)

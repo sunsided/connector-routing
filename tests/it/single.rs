@@ -48,22 +48,19 @@ fn around_a_box() {
     let b = Port::new(Point::new(15, 5), connector_routing::DirSet::LEFT);
     let scene = Scene::build(rects, [a, b]).unwrap();
     let ids: Vec<_> = scene.ports().map(|(id, _)| id).collect();
-    for search in [Search::Ovg, Search::OneBend] {
-        let r = route(&scene, ids[0], ids[1], Objective::default(), search).unwrap();
-        assert_eq!((r.length, r.bends), (30, 4));
-        validate(&scene, &r, a, b, &rects);
-    }
+    let r = route(&scene, ids[0], ids[1], Objective::default(), Search::Ovg).unwrap();
+    assert_eq!((r.length, r.bends), (30, 4));
+    validate(&scene, &r, a, b, &rects);
 }
 
-/// Checks one random case: the OVG A* and, if `one_bend_exact`, the 1-bend search
-/// against the brute-force optimum; otherwise both only against invalid or too cheap
-/// routes.
+/// Checks the OVG A* on one random case: against the brute-force optimum if `exact`,
+/// otherwise only against invalid or too cheap routes.
 fn compare(
     rects: &[Rect],
     source: Port,
     target: Port,
     objective: Objective,
-    exact: (bool, bool),
+    exact: bool,
 ) -> Result<(), TestCaseError> {
     let scene = Scene::build(rects.iter().copied(), [source, target]).unwrap();
     let ids: Vec<_> = scene.ports().map(|(id, _)| id).collect();
@@ -90,32 +87,28 @@ fn compare(
         "padding the grid does not change the optimum"
     );
 
-    for (search, exact) in [(Search::Ovg, exact.0), (Search::OneBend, exact.1)] {
-        let found = route(&scene, ids[0], ids[1], objective, search).ok();
+    let found = route(&scene, ids[0], ids[1], objective, Search::Ovg).ok();
+    prop_assert_eq!(
+        found.is_some(),
+        expected.is_some(),
+        "finds a route iff one exists"
+    );
+    let Some(r) = found else { return Ok(()) };
+    validate(&scene, &r, source, target, rects);
+    prop_assert_eq!(cost_of(weights, r.length, r.bends), r.cost);
+    if exact {
         prop_assert_eq!(
-            found.is_some(),
-            expected.is_some(),
-            "{:?} finds a route iff one exists",
-            search
+            Some(r.cost),
+            expected,
+            "{:?} {:?} {:?} {:?} {:?}",
+            r.points,
+            weights,
+            source,
+            target,
+            rects
         );
-        let Some(r) = found else { continue };
-        validate(&scene, &r, source, target, rects);
-        prop_assert_eq!(cost_of(weights, r.length, r.bends), r.cost);
-        if exact {
-            prop_assert_eq!(
-                Some(r.cost),
-                expected,
-                "{:?} {:?} {:?} {:?} {:?} {:?}",
-                search,
-                r.points,
-                weights,
-                source,
-                target,
-                rects
-            );
-        } else {
-            prop_assert!(Some(r.cost) >= expected, "{:?}", search);
-        }
+    } else {
+        prop_assert!(Some(r.cost) >= expected);
     }
 
     Ok(())
@@ -124,8 +117,8 @@ fn compare(
 proptest! {
     #![proptest_config(crate::support::cases(400))]
 
-    /// Ports that may be left in any direction, anywhere outside obstacles: both
-    /// searches find the brute-force optimum, with touching and overlapping obstacles.
+    /// Ports that may be left in any direction, anywhere outside obstacles: the
+    /// search finds the brute-force optimum, with touching and overlapping obstacles.
     ///
     /// Inputs lie on a lattice of spacing [`SCALE`] and the brute force searches the
     /// unit grid, which is finer: a route may use any integer line. (With spacing one,
@@ -143,12 +136,11 @@ proptest! {
         let target = Port::free(Point::new(b.0 * SCALE, b.1 * SCALE));
         let blocked = |p: Point| rects.iter().any(|r| r.interior_contains(p));
         prop_assume!(!blocked(source.point) && !blocked(target.point));
-        compare(&rects, source, target, objective, (true, true))?;
+        compare(&rects, source, target, objective, true)?;
     }
 
     /// Ports on obstacle sides pointing outwards (the diagram case the papers assume):
-    /// the OVG search finds the brute-force optimum; the 1-bend search is not exact here
-    /// (see `one_bend_misses_slit_between_touching_boxes`).
+    /// the search finds the brute-force optimum.
     #[test]
     fn optimal_with_side_ports(
         rects in proptest::collection::vec(rect(12), 1..6),
@@ -159,7 +151,7 @@ proptest! {
         let ports: Vec<Port> = picks.iter().map(|&(i, side, t)| side_port(&rects[i % rects.len()], side, t)).collect();
         let blocked = |p: Point| rects.iter().any(|r| r.interior_contains(p));
         prop_assume!(!blocked(ports[0].point) && !blocked(ports[1].point));
-        compare(&rects, ports[0], ports[1], objective, (true, false))?;
+        compare(&rects, ports[0], ports[1], objective, true)?;
     }
 
     /// Arbitrary direction sets: routes are always valid, found whenever one exists,
@@ -173,7 +165,7 @@ proptest! {
     ) {
         let blocked = |p: Point| rects.iter().any(|r| r.interior_contains(p));
         prop_assume!(!blocked(source.point) && !blocked(target.point));
-        compare(&rects, source, target, objective, (false, false))?;
+        compare(&rects, source, target, objective, false)?;
     }
 }
 
@@ -230,22 +222,17 @@ fn outward_port_needs_frame_and_stub() {
     validate(&scene, &r, a, b, &rects);
 }
 
-/// Regression: the 1-bend search is not exact. Two boxes touch along a slit; the optimal
-/// route (length 20, 6 bends) leaves its port, turns back into the slit and squeezes
-/// through it, turning where no obstacle corner supports the segment. The 1-bend search
-/// finds only a route around the box (length 38, 4 bends). Found by the lattice
-/// property test after the bend-estimate and port-stub fixes.
+/// Two boxes touch along a slit; the optimal route (length 20, 6 bends) leaves its port,
+/// turns back into the slit and squeezes through it, turning where no obstacle corner
+/// supports the segment. A route around the box has length 38 and 4 bends.
 #[test]
-fn one_bend_misses_slit_between_touching_boxes() {
+fn squeezes_through_slit_between_touching_boxes() {
     let rects = [Rect::new(8, 24, 16, 40), Rect::new(16, 16, 20, 28)];
     let a = Port::new(Point::new(16, 28), connector_routing::DirSet::RIGHT);
     let b = Port::new(Point::new(8, 26), connector_routing::DirSet::LEFT);
     let scene = Scene::build(rects, [a, b]).unwrap();
     let ids: Vec<_> = scene.ports().map(|(id, _)| id).collect();
-    let objective = Objective::ShortestThenFewestBends;
-    let ovg = route(&scene, ids[0], ids[1], objective, Search::Ovg).unwrap();
-    let one_bend = route(&scene, ids[0], ids[1], objective, Search::OneBend).unwrap();
-    assert_eq!((ovg.length, ovg.bends), (20, 6));
-    assert_eq!((one_bend.length, one_bend.bends), (38, 4));
-    validate(&scene, &one_bend, a, b, &rects);
+    let r = route(&scene, ids[0], ids[1], Objective::default(), Search::Ovg).unwrap();
+    assert_eq!((r.length, r.bends), (20, 6));
+    validate(&scene, &r, a, b, &rects);
 }
