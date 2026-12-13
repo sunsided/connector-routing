@@ -1,0 +1,48 @@
+{
+  "name": "@sunsided/connector-routing",
+  "version": "0.0.0",
+  "description": "Connector routing for diagrams and schematics: orthogonal and any-angle routes around boxes, with few bends and crossings, in WebAssembly",
+  "keywords": [
+    "connector",
+    "routing",
+    "orthogonal",
+    "diagram",
+    "edge-routing",
+    "wasm"
+  ],
+  "license": "MIT OR Apache-2.0",
+  "author": "Markus Mayer",
+  "homepage": "https://github.com/sunsided/connector-routing/tree/main/wasm#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/sunsided/connector-routing.git",
+    "directory": "wasm"
+  },
+  "bugs": "https://github.com/sunsided/connector-routing/issues",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "sideEffects": [
+    "./index.js",
+    "./pkg/*.js"
+  ],
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "default": "./index.js"
+    }
+  },
+  "types": "./index.d.ts",
+  "files": [
+    "index.js",
+    "index.d.ts",
+    "pkg/connector_routing_wasm.js",
+    "pkg/module.js",
+    "LICENSE-APACHE",
+    "LICENSE-MIT"
+  ],
+  "devDependencies": {
+    "typescript": "^7.0.2"
+  }
+}
