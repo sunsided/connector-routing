@@ -7,6 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.0](https://github.com/sunsided/connector-routing/compare/v0.2.0...v0.3.0) - 2026-12-13
+
+### Changed
+
+- Speed up the any-angle routers
+
+### Fixed
+
+- Fix wrong results and slow paths found in an audit ([#15](https://github.com/sunsided/connector-routing/pull/15))
+- Fix a panic of the nudging with huge separations
+- Fix poly-line routes that cost more than needed with crossings
+- Fix an overflow of the channel graph margin
+- Fix the separation reported after full nudging
+- Fix cycles in hyperedge trees of the sequential heuristic
+- Fix routes that leave a box sideways after crossing reduction
+
+### Removed
+
+- Remove the 1-bend search ([#16](https://github.com/sunsided/connector-routing/pull/16))
+- Remove the 1-bend search
+- Remove the outdated version from the installation section
+
 ## [0.2.0](https://github.com/sunsided/connector-routing/compare/v0.1.2...v0.2.0) - 2026-12-13
 
 ### Added
