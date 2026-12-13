@@ -216,6 +216,13 @@ fn connectors(scene: &Scene) -> Vec<Connector<PortId>> {
         .collect()
 }
 
+/// The room around the boxes that nudging needs: four times the separation and a little
+/// more, at most [`MAX_COORD`](crate::MAX_COORD).
+fn nudging_margin(separation: u32) -> i32 {
+    i32::try_from(separation.saturating_mul(4).saturating_add(8))
+        .map_or(crate::MAX_COORD, |margin| margin.min(crate::MAX_COORD))
+}
+
 /// Routes every edge on the channel graph of arXiv 2309.01671, in a frame grown around the
 /// boxes by a margin that leaves room for nudging.
 ///
@@ -227,7 +234,7 @@ fn channel_routing(
     ports: &[(Port, Port)],
     config: &Config,
 ) -> Option<(RoutingGraph, global::Routing)> {
-    let margin = i32::try_from(4 * config.nudging.separation + 8).unwrap_or(64);
+    let margin = nudging_margin(config.nudging.separation);
     let frame = boxes
         .iter()
         .copied()

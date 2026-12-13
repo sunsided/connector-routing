@@ -1,6 +1,6 @@
 //! The arXiv 2309.01671 pipeline on random layouts: valid, separated drawings.
 
-use connector_routing::{Direction, Point, Port, Rect, check, pipeline, simplify};
+use connector_routing::{Direction, Point, Port, Rect, check, nudge, pipeline, simplify};
 use proptest::prelude::*;
 
 /// Whether `route` leaves `source` and enters `target` in directions the ports allow.
@@ -158,4 +158,36 @@ fn full_nudging_reports_its_own_separation() {
     assert!(drawing.full);
     assert_eq!(check::min_parallel_separation(&drawing.routes), Some(4));
     assert_eq!(drawing.separation, Some(4));
+}
+
+/// Regression: the frame margin of the channel graph overflowed for huge separations.
+#[test]
+fn huge_separations_do_not_overflow() {
+    let boxes = [
+        Rect::new(0, 0, 20, 10),
+        Rect::new(60, 40, 80, 50),
+        Rect::new(60, -40, 80, -30),
+    ];
+    let edges = [(0, 1), (0, 2), (1, 2), (0, 1)];
+    for separation in [1 << 27, 1 << 28, 1 << 29, 1 << 30, u32::MAX] {
+        for graph in [
+            pipeline::GraphKind::Visibility,
+            pipeline::GraphKind::Channels,
+        ] {
+            let config = pipeline::Config {
+                graph,
+                nudging: nudge::Config {
+                    separation,
+                    max_separation: separation,
+                    ..nudge::Config::default()
+                },
+                ..pipeline::Config::default()
+            };
+            let drawing = pipeline::draw(&boxes, &edges, &config).unwrap();
+            assert_eq!(drawing.graph, graph);
+            for route in &drawing.routes {
+                check::orthogonal(route, &boxes).unwrap();
+            }
+        }
+    }
 }
