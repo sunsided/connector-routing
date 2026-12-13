@@ -476,9 +476,13 @@ mod tests {
         }
     }
 
-    /// Solves a pass in which all `count` segments may move between obstacle sides at 0
-    /// and `room`, under `constraints` between them.
-    fn solve_between(count: usize, room: i64, mut constraints: Vec<Constraint>) -> Solution {
+    /// Solves a pass in which all `count` segments may move between obstacle sides at `low`
+    /// and `high`, under `constraints` between them.
+    fn solve_between(
+        count: usize,
+        (low, high): (i64, i64),
+        mut constraints: Vec<Constraint>,
+    ) -> Solution {
         for i in 0..count {
             constraints.push(Constraint {
                 left: Item::ObstacleHigh(0),
@@ -496,14 +500,14 @@ mod tests {
             constraints: &constraints,
             constant: &|item| {
                 if item == Item::ObstacleLow(1) {
-                    room
+                    high
                 } else {
-                    0
+                    low
                 }
             },
             movable: &alloc::vec![true; count],
             order: &(0..count).collect::<Vec<_>>(),
-            current: &alloc::vec![0; count],
+            current: &alloc::vec![low; count],
             separation: 4,
             max_separation: 8,
             project: false,
@@ -517,11 +521,23 @@ mod tests {
     /// channel instead of stacking on its middle line: at most two segments share a line.
     #[test]
     fn overfull_chain_fills_the_channel() {
-        let solution = solve_between(60, 40, (1..60).map(|i| pair(i - 1, i)).collect());
+        let solution = solve_between(60, (0, 40), (1..60).map(|i| pair(i - 1, i)).collect());
 
         assert_eq!(solution.separation, Some(0));
         assert!(solution.position.is_sorted());
         assert!(solution.position.iter().all(|x| (0..=40).contains(x)));
+        assert!(solution.position.windows(3).all(|w| w[0] < w[2]));
+    }
+
+    /// Rounding down keeps the constraints to both obstacle sides when the channel lies at
+    /// negative coordinates, where truncation would round up.
+    #[test]
+    fn overfull_chain_stays_inside_a_channel_below_zero() {
+        let chain = (1..60).map(|i| pair(i - 1, i)).collect();
+        let solution = solve_between(60, (-57, -17), chain);
+
+        assert!(solution.position.is_sorted());
+        assert!(solution.position.iter().all(|x| (-57..=-17).contains(x)));
         assert!(solution.position.windows(3).all(|w| w[0] < w[2]));
     }
 
@@ -530,7 +546,7 @@ mod tests {
     fn overfull_chain_does_not_squeeze_its_neighbours() {
         let mut constraints: Vec<Constraint> = (1..60).map(|i| pair(i - 1, i)).collect();
         constraints.extend([pair(0, 60), pair(60, 61), pair(61, 62)]);
-        let solution = solve_between(63, 40, constraints);
+        let solution = solve_between(63, (0, 40), constraints);
 
         assert!(solution.position[60..].windows(2).all(|w| w[1] - w[0] >= 4));
     }
