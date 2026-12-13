@@ -342,10 +342,16 @@ The result centres single segments in their alley and spreads bundles evenly.
 **Water-filling.** One common gap per component let a single tight spot squeeze a whole
 bundle. Each component now takes its largest gap; if that is below the cap, only the
 bottleneck (the members with the least slack) is placed, and the rest get a new, larger
-gap in the next round, with the placed segments as constants. On the 300-connector bench
-this cut the overlapping segment pairs from 8,985 to 7,238 at first; the later
-port-point and terminal-tier ordering changes needed by full nudging moved it to 9,615.
-The rest come from genuinely overfull lines (see open questions).
+gap in the next round, with the placed segments as constants.
+
+**Sub-unit gaps.** A component with a chain longer than its channel is wide has no common
+gap of one unit. At gap zero every member ties for the least slack, so no bottleneck stands
+out and the whole component used to collapse onto the middle line: 9,615 overlapping
+segment pairs on the 300-connector bench, from two overfull chains. Such a component is now
+solved on a lattice 4,096 times finer, where the overfull chain gets a fractional gap and
+water-filling works as usual, and is then rounded down. All gaps are non-negative and all
+fixed positions are whole, so rounding keeps every constraint. 70 pairs remain (see open
+questions).
 
 **Projection (`Placement::Project`).** The alternative of Wybrow et al.: desired positions
 (the middle of the alley for the middle segment of a Z or S, the current line otherwise:
@@ -358,11 +364,9 @@ positions in scan order, which keeps every constraint. Not checked against the V
 (not available here; implemented from its description in Wybrow 2009 and the thesis).
 Compared on the same scenes: both pass the same property tests (obstacles, ports,
 topology, separation, crossings) and keep bundles at exactly the separation under
-projection instead of spreading them. On the 300-connector bench most components are
-held at gap 0 by overfull lines, water-filling places them the same way in both modes,
-and the totals are close (about 108,000 units of movement each; projection 0.64 s
-against 0.26 s); before the ordering changes they differed more (83,412 against
-296,278). Every pass preserves the order of overlapping segments, and every moved
+projection instead of spreading them. On the 300-connector bench both modes
+leave the same 70 overlapping pairs, and projection moves the segments much less: 112,660
+units against 565,242, in 0.34 s against 0.28 s. Every pass preserves the order of overlapping segments, and every moved
 segment sweeps an obstacle-free rectangle, so routes keep their topology (Marriott et
 al. 2014's notion of topology-preserving edge moves). The property test checks exactly
 that (vertical segments sweep with their original extent in the first pass, horizontal
@@ -519,12 +523,18 @@ not available; implemented from secondary descriptions).
 - **Nudging placement.** Spreading (max gap plus midpoint, 2309.01671) is the default;
   VPSC projection (Wybrow 2009) is `Placement::Project`. Default: separation 4, spread at
   most 8; `max_separation = u32::MAX` spreads over whole channels.
-- **Dense scenes leave overlaps.** On the 300-connector bench, lines that PathFinder
-  considers within capacity (a channel crossing a free band has unbounded capacity) carry
-  long chains of mutually ordered segments that the channel cannot hold at separation 1;
-  about 9,600 overlapping pairs remain. Blocking other connectors' ports in the router (as
-  libavoid does) was tried and made it worse (10,509), so it is not in. A capacity model
-  per line rather than per cross-section would address it.
+- **Dense scenes leave a few overlaps.** Zero overuse does not bound the length of a chain
+  of mutually ordered segments: a channel crossing a free band has unbounded capacity, and
+  chained segments need not share a cross-section. On the 300-connector bench one chain has
+  53 segments in 40 units and one has 85 in 56, so some neighbours must share a line. 70
+  overlapping pairs remain, 25 of them between segments that ports pin to one line. A
+  capacity per line in the router could avoid the other 45; it is not built. Blocking other
+  connectors' ports in the router (as libavoid does) was tried before sub-unit gaps and made
+  the overlaps worse, so it is not in.
+- **Crossing reduction ignores capacities.** `pipeline::draw` reduces crossings after
+  routing, and that can overfill channels again: on the same bench the overuse goes from 0 to
+  713, and the drawing keeps 728 overlapping pairs (9,661 before sub-unit gaps). Default: fewer
+  crossings win; `crossing_rounds = 0` keeps the channels within capacity.
 - **Forced orders.** With obstacles, port-pinned segments can force orders that cost
   crossings beyond the combinatorial count. Default: hard geometric arcs win over soft
   orders; remaining cycles are broken deterministically.

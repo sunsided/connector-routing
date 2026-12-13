@@ -551,16 +551,18 @@ fn pass(
             Item::Bound(c) => i64::from(c),
         }
     };
+    let current: Vec<i64> = lines.iter().map(|&l| i64::from(l)).collect();
     let problem = solve::Problem {
         constraints: &constraints,
         constant: &constant,
         movable: &movable,
         order: &scan_rank,
-        current: &lines,
+        current: &current,
         separation: i64::from(config.separation),
         max_separation: i64::from(config.max_separation),
         project: config.placement == Placement::Project,
         zig: &zig_segments(nets, segments),
+        refined: false,
     };
     let solution = problem.solve();
     for (id, &m) in movable.iter().enumerate() {

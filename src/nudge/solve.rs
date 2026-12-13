@@ -13,6 +13,11 @@ use alloc::vec::Vec;
 
 use super::constraints::{Constraint, Item, Kind};
 
+/// The lattice steps per unit when a component is refined ([`Problem::refine`]): fine
+/// enough for chains of thousands of segments in a channel one unit wide, and small enough
+/// that the largest gap (`u32::MAX`) summed over a chain stays inside `i64`.
+const REFINEMENT: i64 = 1 << 12;
+
 /// The inputs of one pass.
 pub(crate) struct Problem<'a> {
     /// The constraints, all pointing forward in `order`.
@@ -24,7 +29,7 @@ pub(crate) struct Problem<'a> {
     /// The scan rank of every segment; constraints go from lower to higher rank.
     pub(crate) order: &'a [usize],
     /// The current position of every segment, used to place free-floating components.
-    pub(crate) current: &'a [i32],
+    pub(crate) current: &'a [i64],
     /// The desired separation between segments.
     pub(crate) separation: i64,
     /// The largest gap to spread segments to in components bounded on both sides.
@@ -34,6 +39,8 @@ pub(crate) struct Problem<'a> {
     /// Whether each segment is the middle of a Z or S (its neighbours leave to opposite
     /// sides), whose desired position is the middle of its alley.
     pub(crate) zig: &'a [bool],
+    /// Whether the coordinates are already scaled by [`REFINEMENT`].
+    pub(crate) refined: bool,
 }
 
 /// The result of one pass.
@@ -201,7 +208,7 @@ impl Problem<'_> {
 
     /// Solves the pass.
     pub(crate) fn solve(&self) -> Solution {
-        let mut position: Vec<i64> = self.current.iter().map(|&c| i64::from(c)).collect();
+        let mut position: Vec<i64> = self.current.to_vec();
         let mut separation: Option<i64> = None;
         let mut placed: BTreeMap<usize, i64> = BTreeMap::new();
         // Water-filling: each round gives every component its largest common gap; a
@@ -242,6 +249,13 @@ impl Problem<'_> {
         let mut finished = Vec::new();
         for comp in self.components() {
             let (t, relaxed, cap) = self.choose_gap(&comp);
+            if t == 0 && t < cap && comp.has_pairs && !self.refined {
+                self.refine(&comp, position);
+                *separation = Some(0);
+                finished.extend(comp.members);
+                continue;
+            }
+
             if comp.has_pairs {
                 *separation = Some(separation.map_or(t, |s: i64| s.min(t)));
             }
@@ -274,6 +288,37 @@ impl Problem<'_> {
         }
 
         finished
+    }
+
+    /// Places a component that has no room for a gap of one unit, by solving it on a
+    /// lattice [`REFINEMENT`] times finer and rounding down.
+    ///
+    /// At gap zero every member ties for the least slack, so a single overfull chain would
+    /// stack the whole component on one line. On the finer lattice that chain gets a gap
+    /// below one unit, and the rest of the component keeps the room it has. Every gap is
+    /// at least zero and every constant a whole unit, so rounding down keeps all
+    /// constraints; only neighbours in chains longer than their channel is wide coincide.
+    fn refine(&self, comp: &Component, position: &mut [i64]) {
+        let mut movable = alloc::vec![false; self.movable.len()];
+        for &v in &comp.members {
+            movable[v] = true;
+        }
+
+        let current: Vec<i64> = self.current.iter().map(|c| c * REFINEMENT).collect();
+        let fine = Problem {
+            constant: &|item| (self.constant)(item) * REFINEMENT,
+            movable: &movable,
+            current: &current,
+            separation: self.separation * REFINEMENT,
+            max_separation: self.max_separation * REFINEMENT,
+            refined: true,
+            ..*self
+        }
+        .solve();
+
+        for &v in &comp.members {
+            position[v] = fine.position[v].div_euclid(REFINEMENT);
+        }
     }
 
     /// Places a whole component at gap `t` between its extreme solutions `lo` and `hi`.
@@ -328,7 +373,7 @@ impl Problem<'_> {
             desired.push(Some(if bounded && self.zig[v] {
                 middle
             } else {
-                i64::from(self.current[v])
+                self.current[v]
             }));
             fixed.push(0);
         }
@@ -428,9 +473,84 @@ impl Problem<'_> {
             .map(|v| hi[v] - lo[v])
             .min()
             .unwrap_or(0);
-        let shift = (i64::from(self.current[first]) - lo[&first]).clamp(0, slack.max(0));
+        let shift = (self.current[first] - lo[&first]).clamp(0, slack.max(0));
         for &v in &comp.members {
             position[v] = lo[&v] + shift;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    //! Overfull components on hand-made constraint chains.
+
+    use super::*;
+
+    /// The constraint that segment `left` lies before segment `right`.
+    fn pair(left: usize, right: usize) -> Constraint {
+        Constraint {
+            left: Item::Segment(left),
+            right: Item::Segment(right),
+            kind: Kind::Segments,
+        }
+    }
+
+    /// Solves a pass in which all `count` segments may move between obstacle sides at 0
+    /// and `room`, under `constraints` between them.
+    fn solve_between(count: usize, room: i64, mut constraints: Vec<Constraint>) -> Solution {
+        for i in 0..count {
+            constraints.push(Constraint {
+                left: Item::ObstacleHigh(0),
+                right: Item::Segment(i),
+                kind: Kind::Obstacle,
+            });
+            constraints.push(Constraint {
+                left: Item::Segment(i),
+                right: Item::ObstacleLow(1),
+                kind: Kind::Obstacle,
+            });
+        }
+
+        Problem {
+            constraints: &constraints,
+            constant: &|item| {
+                if item == Item::ObstacleLow(1) {
+                    room
+                } else {
+                    0
+                }
+            },
+            movable: &alloc::vec![true; count],
+            order: &(0..count).collect::<Vec<_>>(),
+            current: &alloc::vec![0; count],
+            separation: 4,
+            max_separation: 8,
+            project: false,
+            zig: &alloc::vec![false; count],
+            refined: false,
+        }
+        .solve()
+    }
+
+    /// A chain of 60 segments in 40 units cannot keep a gap of one, but it uses the whole
+    /// channel instead of stacking on its middle line: at most two segments share a line.
+    #[test]
+    fn overfull_chain_fills_the_channel() {
+        let solution = solve_between(60, 40, (1..60).map(|i| pair(i - 1, i)).collect());
+
+        assert_eq!(solution.separation, Some(0));
+        assert!(solution.position.is_sorted());
+        assert!(solution.position.iter().all(|x| (0..=40).contains(x)));
+        assert!(solution.position.windows(3).all(|w| w[0] < w[2]));
+    }
+
+    /// A short chain that hangs on an overfull one keeps the room it has.
+    #[test]
+    fn overfull_chain_does_not_squeeze_its_neighbours() {
+        let mut constraints: Vec<Constraint> = (1..60).map(|i| pair(i - 1, i)).collect();
+        constraints.extend([pair(0, 60), pair(60, 61), pair(61, 62)]);
+        let solution = solve_between(63, 40, constraints);
+
+        assert!(solution.position[60..].windows(2).all(|w| w[1] - w[0] >= 4));
     }
 }
