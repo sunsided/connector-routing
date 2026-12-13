@@ -96,7 +96,7 @@ test("the poly-line router follows a drawing that changes", () => {
   assert.equal(router.route(gone), undefined);
   assert.equal(router.cost(gone), undefined);
   assert.equal(router.reroute(gone), false);
-  assert.throws(() => router.removeObstacle(wall.id), /unknown obstacle/);
+  assert.throws(() => router.removeObstacle(wall.id), /no obstacle 0/);
   assert.throws(() => router.removeObstacle(7), /no obstacle 7/);
   assert.throws(() => router.route(7), /no connector 7/);
   assert.throws(() => router.addConnector(p(13, 0), p(0, 0)), /inside an obstacle/);

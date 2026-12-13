@@ -116,11 +116,13 @@ impl PolylineRouter {
     /// Throws if there is no such obstacle.
     #[wasm_bindgen(js_name = removeObstacle)]
     pub fn remove_obstacle(&mut self, id: usize) -> Result<JsValue, JsValue> {
-        let obstacle = self
-            .obstacles
-            .get(id)
-            .ok_or_else(|| error(format!("there is no obstacle {id}")))?;
-        let change = self.router.remove_obstacle(*obstacle).map_err(error)?;
+        // The router knows which obstacles are gone; its error does not name the number.
+        let missing = || error(format!("there is no obstacle {id}"));
+        let obstacle = self.obstacles.get(id).ok_or_else(missing)?;
+        let change = self
+            .router
+            .remove_obstacle(*obstacle)
+            .map_err(|_| missing())?;
 
         write(&self.change(&change))
     }
