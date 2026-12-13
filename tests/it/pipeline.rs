@@ -138,3 +138,24 @@ fn dense_drawings_leave_and_enter_ports_outwards() {
         );
     }
 }
+
+/// Regression: after full nudging, `separation` was the gap of the constrained nudging
+/// whose routes are not in the drawing (2 here, with the routes 4 apart).
+#[test]
+fn full_nudging_reports_its_own_separation() {
+    let boxes = [
+        Rect::new(0, 60, 28, 80),
+        Rect::new(84, 42, 96, 70),
+        Rect::new(42, 60, 78, 96),
+        Rect::new(36, 24, 56, 52),
+    ];
+    let edges = [(3, 0), (0, 0), (3, 2), (2, 3), (1, 2)];
+    let config = pipeline::Config {
+        full_nudging: true,
+        ..pipeline::Config::default()
+    };
+    let drawing = pipeline::draw(&boxes, &edges, &config).unwrap();
+    assert!(drawing.full);
+    assert_eq!(check::min_parallel_separation(&drawing.routes), Some(4));
+    assert_eq!(drawing.separation, Some(4));
+}

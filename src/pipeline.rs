@@ -20,12 +20,14 @@ mod ports;
 use alloc::vec::Vec;
 
 use crate::Connector;
+use crate::check;
 use crate::crossing;
 use crate::error::Error;
 use crate::geom::{Point, Rect};
 use crate::global;
 use crate::graph::RoutingGraph;
 use crate::nudge;
+use crate::route::Route;
 use crate::scene::{Port, PortId, Scene};
 use crate::search::Endpoints;
 
@@ -87,7 +89,9 @@ pub struct Drawing {
     /// The total channel overuse left after negotiation (zero when every channel is
     /// within capacity).
     pub overuse: u64,
-    /// The smallest separation nudging achieved, if any segments needed separating.
+    /// The smallest separation nudging achieved, if any segments needed separating. After
+    /// full nudging, the smallest distance between overlapping parallel segments of
+    /// different routes ([`check::min_parallel_separation`]).
     pub separation: Option<u32>,
     /// The routing graph the drawing was routed on (the channel graph may fall back).
     pub graph: GraphKind,
@@ -147,26 +151,56 @@ pub fn draw(boxes: &[Rect], edges: &[(usize, usize)], config: &Config) -> Result
 
     // Crossing reduction does not check capacities, so measure the overuse again.
     let overuse = global::overuse_on(graph, boxes, &routing.routes, config.routing.separation);
-    let nudged = nudge::nudge(graph, boxes, &routing.routes, &config.nudging);
-    let full = config
-        .full_nudging
-        .then(|| nudge::full(graph, boxes, &routing.routes, &config.nudging))
-        .flatten();
-    let (routes, out_boxes) = match &full {
-        Some(f) => (f.routes.clone(), f.boxes.clone()),
-        None => (nudged.routes.clone(), boxes.to_vec()),
-    };
+    let placed = place(graph, boxes, &routing.routes, config);
 
     Ok(Drawing {
         ports,
-        crossings: crossing::iter_points(&routes).count(),
-        routes,
+        crossings: crossing::iter_points(&placed.routes).count(),
+        routes: placed.routes,
         overuse,
-        separation: nudged.separation,
+        separation: placed.separation,
         graph: kind,
-        boxes: out_boxes,
-        full: full.is_some(),
+        boxes: placed.boxes,
+        full: placed.full,
     })
+}
+
+/// The nudged part of a [`Drawing`].
+struct Placed {
+    /// See [`Drawing::routes`].
+    routes: Vec<Vec<Point>>,
+    /// See [`Drawing::separation`].
+    separation: Option<u32>,
+    /// See [`Drawing::boxes`].
+    boxes: Vec<Rect>,
+    /// See [`Drawing::full`].
+    full: bool,
+}
+
+/// Nudges `routes`: fully if `config` asks for it and it succeeds, constrained otherwise.
+fn place(graph: &RoutingGraph, boxes: &[Rect], routes: &[Route], config: &Config) -> Placed {
+    let full = config
+        .full_nudging
+        .then(|| nudge::full(graph, boxes, routes, &config.nudging))
+        .flatten();
+    if let Some(full) = full {
+        return Placed {
+            separation: check::min_parallel_separation(&full.routes)
+                .map(|gap| u32::try_from(gap).unwrap_or(u32::MAX)),
+            routes: full.routes,
+            boxes: full.boxes,
+            full: true,
+        };
+    }
+
+    let nudged = nudge::nudge(graph, boxes, routes, &config.nudging);
+
+    Placed {
+        routes: nudged.routes,
+        separation: nudged.separation,
+        boxes: boxes.to_vec(),
+        full: false,
+    }
 }
 
 /// One connector per edge, between the two ports [`Scene::build`] added for it (ports get
