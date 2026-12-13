@@ -192,15 +192,14 @@ fn single(cases: &mut Cases, fixture: &Fixture) {
     let scene = &fixture.scene;
     let Connector { source, target } = fixture.connectors[0];
     let ends = json!({ "source": 0, "target": 1 });
-    for (objective, search, options) in [
-        (Objective::default(), Search::Ovg, json!({})),
+    for (objective, options) in [
+        (Objective::default(), json!({})),
         (
             Objective::FewestBendsThenShortest,
-            Search::OneBend,
-            json!({ "objective": "fewestBendsThenShortest", "search": "oneBend" }),
+            json!({ "objective": "fewestBendsThenShortest", "search": "visibility" }),
         ),
     ] {
-        let found = connector_routing::route(scene, source, target, objective, search);
+        let found = connector_routing::route(scene, source, target, objective, Search::Ovg);
         cases.add(
             "route",
             &json!([fixture.json, ends, options]),

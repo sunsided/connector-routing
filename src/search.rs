@@ -9,7 +9,6 @@
 //! bend weight, which is consistent.
 
 mod bends;
-pub(crate) mod one_bend;
 
 use alloc::vec::Vec;
 
@@ -299,14 +298,6 @@ pub enum Search {
     /// unit grid for inputs spaced at least a few units apart (see `docs/design.md`).
     #[default]
     Ovg,
-    /// A* over the lazily generated 1-bend visibility graph (Marriott et al. 2014),
-    /// exploring only obstacle-hugging routes, with [`Search::Ovg`] as the fallback when
-    /// it finds nothing.
-    ///
-    /// Not exact in general: on a slit between touching boxes it returns length 38 with
-    /// 4 bends where the optimum is 20 with 6. Routes are always valid and never cheaper
-    /// than the optimum. In this lazy form it is also slower than [`Search::Ovg`].
-    OneBend,
 }
 
 /// The optimal route for one connector between two ports of `scene`.
@@ -341,13 +332,10 @@ pub fn route(
 ) -> Result<Route, Error> {
     let endpoints = endpoints(scene, source, target)?;
     let weights = objective.weights(scene.graph())?;
-    let found = match search {
-        Search::Ovg => route_vertices(scene.graph(), endpoints, weights, &PlainCosts),
-        Search::OneBend => one_bend::route(scene, endpoints, weights)
-            .or_else(|| route_vertices(scene.graph(), endpoints, weights, &PlainCosts)),
-    };
+    let Search::Ovg = search;
 
-    found.ok_or(Error::NoRoute { connector: 0 })
+    route_vertices(scene.graph(), endpoints, weights, &PlainCosts)
+        .ok_or(Error::NoRoute { connector: 0 })
 }
 
 /// The cost of a route of `length` and `bends` under `weights`, saturating.
