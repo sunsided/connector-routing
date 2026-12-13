@@ -59,8 +59,8 @@ pub struct Config {
     pub crossing_penalty: u64,
     /// The hidden-region pruning of Wybrow et al. (2005, section 2): at an obstacle
     /// corner, a route only continues around the obstacle. Exact for shortest paths;
-    /// applied only when the segment and angle penalties are zero (with them, a route
-    /// may turn the other way to save a bend).
+    /// applied only when the segment, angle and crossing penalties are zero (with them, a
+    /// route may turn the other way to save a bend or a crossing).
     pub hidden_region_pruning: bool,
 }
 
@@ -493,11 +493,12 @@ impl PolylineRouter {
             .filter_map(|c| self.route(c))
             .flat_map(|r| r.windows(2).map(|w| (w[0], w[1])).collect::<Vec<_>>())
             .collect();
-        // Exact only for pure shortest paths: with bend costs, a route may take a turn
-        // the pruning forbids to save a bend (found by the property test).
+        // Exact only for pure shortest paths: with other costs, a route may take a turn
+        // the pruning forbids to save a bend (found by the property test) or a crossing.
         let prune = self.config.hidden_region_pruning
             && self.config.angle_penalty == 0
-            && self.config.segment_penalty == 0;
+            && self.config.segment_penalty == 0
+            && self.config.crossing_penalty == 0;
         let graph = Visibility {
             router: self,
             source,

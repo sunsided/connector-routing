@@ -468,7 +468,8 @@ The paper's "hidden region" pruning is implemented: at a corner of exactly one o
 route may only go straight on or turn towards the obstacle (around it); any other turn
 could be cut short. It is exact for pure shortest paths only: with a segment penalty the
 property test found a route that turns the other way to save a bend, so pruning is
-applied only when the segment and angle penalties are zero. Search states are
+applied only when the segment, angle and crossing penalties are zero (a turn away from the
+obstacle can avoid a crossing, too). Search states are
 `(node, previous node)`, so bends and angles can be charged. Lengths are fixed point
 (`2^8` per unit), rounded up per edge against a heuristic rounded down, which keeps A*
 admissible and consistent.
@@ -501,7 +502,7 @@ not available; implemented from secondary descriptions).
 | same | nudging: VPSC projection to desired positions | checked against the paper's description; both placements built, spreading default |
 | Marriott, Stuckey, Wybrow, *Seeing Around Corners*, Diagrams 2014 | obstacle-hugging routes, 1-bend visibility graph | checked; lazy edges; not exact in tests, so opt-in, not default |
 | Wybrow, Marriott, Stuckey, *Orthogonal Hyperedge Routing*, Diagrams 2012 | hyperedge Heuristics 1 and 2 (Fig. 6), local improvement | checked; segment shifting subsumes junction moving |
-| Wybrow, Marriott, Stuckey, *Incremental Connector Routing*, GD 2005 | poly-line visibility graph, invisibility graph, removal pruning, hidden regions | checked; hidden-region pruning only without bend costs |
+| Wybrow, Marriott, Stuckey, *Incremental Connector Routing*, GD 2005 | poly-line visibility graph, invisibility graph, removal pruning, hidden regions | checked; hidden-region pruning only without bend and crossing costs |
 | Dwyer, Marriott, Wybrow, *Integrating Edge Routing into Force-Directed Layout*, GD 2006 | exported topology constraints, crossing counting on shared paths | checked (routing parts only) |
 | Wybrow, PhD thesis, 2008 | libavoid background, poly-line cost formula with angle penalty | checked (cost formula; angle term by table) |
 | Hegemann, Wolff, *A Simple Pipeline for Orthogonal Graph Drawing*, arXiv 2309.01671 | port assignment, channel graph, crossing reduction, constrained and full nudging, fixed look directions | checked; LP replaced by exact max-gap (constrained) and Bellman-Ford packing (full); fixed look directions replaced (regression test) |
