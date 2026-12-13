@@ -304,3 +304,21 @@ fn pruning_keeps_crossing_costs_minimal() {
     };
     assert_eq!(cost(true), cost(false));
 }
+
+/// Ids of removed obstacles and connectors are never used again.
+#[test]
+fn polyline_ids_are_not_reused() {
+    let mut router = PolylineRouter::new(Config::default());
+    let rect = Rect::new(0, 0, 10, 10);
+    let (a, b) = (Point::new(-5, 5), Point::new(15, 5));
+    let obstacle = router.add_obstacle(rect).unwrap().0;
+    let connector = router.add_connector(a, b).unwrap();
+    router.remove_obstacle(obstacle).unwrap();
+    router.remove_connector(connector);
+
+    assert_ne!(router.add_obstacle(rect).unwrap().0, obstacle);
+    assert_ne!(router.add_connector(a, b).unwrap(), connector);
+    assert!(router.remove_obstacle(obstacle).is_err());
+    assert_eq!(router.route(connector), None);
+    assert!(!router.reroute(connector));
+}

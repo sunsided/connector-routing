@@ -15,14 +15,16 @@
 //! exact.
 
 use alloc::collections::{BTreeMap, BTreeSet};
+use alloc::rc::Rc;
 use alloc::vec::Vec;
+use core::cell::RefCell;
 
 use heuristic_search::{Limits, Successors, a_star, heuristic_fn};
 
 use crate::error::Error;
 use crate::geom::{Point, Rect};
 use crate::scene::ObstacleId;
-use crate::sleeve::cdt::orient;
+use crate::sleeve::cdt::{orient, properly_cross};
 use crate::sleeve::separated;
 
 /// Fixed-point scale of lengths: costs are in `1 / 2^SHIFT` coordinate units.
@@ -56,6 +58,10 @@ pub struct Config {
     pub angle_penalty: u64,
     /// The cost of crossing a segment of another committed route, in coordinate units
     /// (the thesis' `gamma`).
+    ///
+    /// Above zero, a search tests the visibility edges it meets against every segment of
+    /// the other routes: rerouting 300 connectors among 192 boxes takes seconds, not
+    /// milliseconds.
     pub crossing_penalty: u64,
     /// The hidden-region pruning of Wybrow et al. (2005, section 2): at an obstacle
     /// corner, a route only continues around the obstacle. Exact for shortest paths;
@@ -189,16 +195,20 @@ pub struct Change {
 pub struct PolylineRouter {
     /// The routing parameters.
     config: Config,
-    /// The obstacles by slot; `None` for removed ones.
-    obstacles: Vec<Option<Rect>>,
+    /// The live obstacles by id.
+    obstacles: BTreeMap<u32, Rect>,
+    /// The id of the next obstacle; ids are never reused.
+    next_obstacle: u32,
     /// How many corners and endpoints sit at each node.
     nodes: BTreeMap<Point, u32>,
     /// The visibility graph: the visible nodes of each node.
     visible: BTreeMap<Point, BTreeSet<Point>>,
     /// The invisibility graph: the node pairs each obstacle blocks.
     blocked_by: BTreeMap<u32, BTreeSet<(Point, Point)>>,
-    /// The managed connectors by slot.
-    connectors: Vec<Option<Managed>>,
+    /// The managed connectors by id.
+    connectors: BTreeMap<ConnectorId, Managed>,
+    /// The id of the next connector; ids are never reused.
+    next_connector: u32,
 }
 
 impl PolylineRouter {
@@ -213,10 +223,7 @@ impl PolylineRouter {
 
     /// The live obstacles.
     fn rects(&self) -> impl Iterator<Item = (u32, Rect)> + '_ {
-        self.obstacles
-            .iter()
-            .enumerate()
-            .filter_map(|(i, r)| r.map(|r| (u32::try_from(i).expect("few obstacles"), r)))
+        self.obstacles.iter().map(|(&i, &r)| (i, r))
     }
 
     /// The first obstacle that blocks the segment `a b`, if any.
@@ -295,8 +302,9 @@ impl PolylineRouter {
             }
         }
 
-        let id = u32::try_from(self.obstacles.len()).expect("few obstacles");
-        self.obstacles.push(Some(rect));
+        let id = self.next_obstacle;
+        self.next_obstacle = id.checked_add(1).expect("few obstacles");
+        self.obstacles.insert(id, rect);
         let crossing: Vec<(Point, Point)> = self
             .visible
             .iter()
@@ -315,11 +323,14 @@ impl PolylineRouter {
 
         // Nodes now inside the obstacle stay nodes; their edges all cross it.
         let invalidated = self
-            .connector_ids()
-            .filter(|&c| {
-                self.route(c)
+            .connectors
+            .iter()
+            .filter(|(_, m)| {
+                m.route
+                    .as_ref()
                     .is_some_and(|r| r.windows(2).any(|w| !separated(w[0], w[1], &rect)))
             })
+            .map(|(&c, _)| c)
             .collect();
 
         Ok((
@@ -339,11 +350,7 @@ impl PolylineRouter {
     ///
     /// [`Error::UnknownObstacle`] if `id` names no obstacle.
     pub fn remove_obstacle(&mut self, id: ObstacleId) -> Result<Change, Error> {
-        let rect = self
-            .obstacles
-            .get_mut(id.index())
-            .and_then(Option::take)
-            .ok_or(Error::UnknownObstacle)?;
+        let rect = self.obstacles.remove(&id.0).ok_or(Error::UnknownObstacle)?;
         for corner in rect.corners() {
             self.remove_node(corner);
         }
@@ -356,11 +363,12 @@ impl PolylineRouter {
 
         // A connector without a route may have become routable.
         let may_improve = self
-            .connector_ids()
-            .filter(|&c| {
-                let m = self.managed(c);
+            .connectors
+            .iter()
+            .filter(|(_, m)| {
                 m.route.is_none() || lower_bound_through(m.source, m.target, &rect) < m.cost
             })
+            .map(|(&c, _)| c)
             .collect();
 
         Ok(Change {
@@ -392,13 +400,17 @@ impl PolylineRouter {
 
         self.add_node(source);
         self.add_node(target);
-        let id = ConnectorId(u32::try_from(self.connectors.len()).expect("few connectors"));
-        self.connectors.push(Some(Managed {
-            source,
-            target,
-            route: None,
-            cost: u64::MAX,
-        }));
+        let id = ConnectorId(self.next_connector);
+        self.next_connector = id.0.checked_add(1).expect("few connectors");
+        self.connectors.insert(
+            id,
+            Managed {
+                source,
+                target,
+                route: None,
+                cost: u64::MAX,
+            },
+        );
         self.reroute(id);
 
         Ok(id)
@@ -406,11 +418,7 @@ impl PolylineRouter {
 
     /// Removes a connector.
     pub fn remove_connector(&mut self, id: ConnectorId) {
-        if let Some(m) = self
-            .connectors
-            .get_mut(id.0 as usize)
-            .and_then(Option::take)
-        {
+        if let Some(m) = self.connectors.remove(&id) {
             self.remove_node(m.source);
             self.remove_node(m.target);
         }
@@ -419,23 +427,19 @@ impl PolylineRouter {
     /// The committed route of a connector, if it has one.
     #[must_use]
     pub fn route(&self, id: ConnectorId) -> Option<&[Point]> {
-        self.connectors
-            .get(id.0 as usize)?
-            .as_ref()?
-            .route
-            .as_deref()
+        self.connectors.get(&id)?.route.as_deref()
     }
 
     /// Recomputes and commits the cheapest route of a connector; returns whether one
     /// exists.
     pub fn reroute(&mut self, id: ConnectorId) -> bool {
-        let Some(m) = self.connectors.get(id.0 as usize).and_then(Option::as_ref) else {
+        let Some(m) = self.connectors.get(&id) else {
             return false;
         };
         let (source, target) = (m.source, m.target);
         let found = self.search(id, source, target);
         let routed = found.is_some();
-        if let Some(slot) = self.connectors[id.0 as usize].as_mut() {
+        if let Some(slot) = self.connectors.get_mut(&id) {
             (slot.route, slot.cost) = match found {
                 Some((route, cost)) => (Some(route), cost),
                 None => (None, u64::MAX),
@@ -457,25 +461,9 @@ impl PolylineRouter {
     /// The fixed-point cost (`2^8` per unit) of a connector's committed route.
     #[must_use]
     pub fn cost(&self, id: ConnectorId) -> Option<u64> {
-        let m = self.connectors.get(id.0 as usize)?.as_ref()?;
+        let m = self.connectors.get(&id)?;
 
         m.route.as_ref().map(|_| m.cost)
-    }
-
-    /// The live connector ids.
-    fn connector_ids(&self) -> impl Iterator<Item = ConnectorId> + '_ {
-        self.connectors
-            .iter()
-            .enumerate()
-            .filter(|(_, c)| c.is_some())
-            .map(|(i, _)| ConnectorId(u32::try_from(i).expect("few connectors")))
-    }
-
-    /// The managed connector `id`.
-    fn managed(&self, id: ConnectorId) -> &Managed {
-        self.connectors[id.0 as usize]
-            .as_ref()
-            .expect("live connector")
     }
 
     /// A* over the visibility graph from `source` to `target`, with crossing costs
@@ -487,12 +475,6 @@ impl PolylineRouter {
             return None;
         }
 
-        let others: Vec<(Point, Point)> = self
-            .connector_ids()
-            .filter(|&c| c != id)
-            .filter_map(|c| self.route(c))
-            .flat_map(|r| r.windows(2).map(|w| (w[0], w[1])).collect::<Vec<_>>())
-            .collect();
         // Exact only for pure shortest paths: with other costs, a route may take a turn
         // the pruning forbids to save a bend (found by the property test) or a crossing.
         let prune = self.config.hidden_region_pruning
@@ -503,7 +485,8 @@ impl PolylineRouter {
             router: self,
             source,
             target,
-            others,
+            others: self.other_segments(id),
+            crossings: RefCell::default(),
             corners: if prune {
                 self.single_corners()
             } else {
@@ -521,6 +504,28 @@ impl PolylineRouter {
         let solution = result.into_solution()?;
 
         Some((solution.states.iter().map(|s| s.0).collect(), solution.cost))
+    }
+
+    /// The segments of every committed route but that of `id`, each with the number of
+    /// routes on it; none if crossings are free.
+    fn other_segments(&self, id: ConnectorId) -> BTreeMap<(Point, Point), usize> {
+        let mut segments = BTreeMap::new();
+        if self.config.crossing_penalty == 0 {
+            return segments;
+        }
+
+        let others = self
+            .connectors
+            .iter()
+            .filter(|&(&c, _)| c != id)
+            .filter_map(|(_, m)| m.route.as_deref());
+        for w in others.flat_map(|r| r.windows(2)) {
+            *segments
+                .entry((w[0].min(w[1]), w[0].max(w[1])))
+                .or_default() += 1;
+        }
+
+        segments
     }
 
     /// The obstacle corners that belong to exactly one obstacle, with twice its centre.
@@ -553,14 +558,49 @@ struct Visibility<'a> {
     source: Point,
     /// The search's target, never pruned.
     target: Point,
-    /// Segments of the other committed routes, for crossing costs.
-    others: Vec<(Point, Point)>,
+    /// Segments of the other committed routes with their number of routes, for crossing
+    /// costs.
+    others: BTreeMap<(Point, Point), usize>,
+    /// The crossing costs of the edges from each node expanded so far, in the order of its
+    /// visible nodes; a node is expanded once per previous node.
+    crossings: RefCell<BTreeMap<Point, Rc<[u64]>>>,
     /// For hidden-region pruning: obstacle corners of exactly one obstacle, with twice
     /// its centre (`None` for corners shared by several). Empty when pruning is off.
     corners: BTreeMap<Point, Option<(i64, i64)>>,
 }
 
 impl Visibility<'_> {
+    /// The fixed-point crossing costs of the edges from `here` to each node of `visible`.
+    fn crossing_costs(&self, here: Point, visible: &BTreeSet<Point>) -> Rc<[u64]> {
+        let mut known = self.crossings.borrow_mut();
+
+        known
+            .entry(here)
+            .or_insert_with(|| {
+                visible
+                    .iter()
+                    .map(|&q| self.crossing_cost(here, q))
+                    .collect()
+            })
+            .clone()
+    }
+
+    /// The fixed-point cost of the other routes' segments that the edge `a b` crosses.
+    fn crossing_cost(&self, a: Point, b: Point) -> u64 {
+        let crossed: usize = self
+            .others
+            .iter()
+            .filter(|&(&(p, q), _)| properly_cross(a, b, p, q))
+            .map(|(_, &routes)| routes)
+            .sum();
+
+        self.router
+            .config
+            .crossing_penalty
+            .saturating_mul(1 << SHIFT)
+            .saturating_mul(u64::try_from(crossed).unwrap_or(u64::MAX))
+    }
+
     /// Whether a route at obstacle corner `at`, coming from `prev`, may continue to
     /// `next`: it must go straight on or turn towards the obstacle, around it. Any other
     /// turn could be cut short, so no shortest route takes it.
@@ -602,7 +642,8 @@ impl Successors for Visibility<'_> {
         let scale = 1_u64 << SHIFT;
         let config = self.router.config;
         // Nodes inside obstacles have no visible pairs, so every successor is free.
-        for &next in set {
+        let crossings = self.crossing_costs(here, set);
+        for (&next, &crossing) in set.iter().zip(crossings.iter()) {
             if next == prev || !self.keeps(prev, here, next) {
                 continue;
             }
@@ -617,17 +658,6 @@ impl Successors for Visibility<'_> {
                 0
             };
 
-            let crossings = self
-                .others
-                .iter()
-                .filter(|&&(a, b)| properly_cross(here, next, a, b))
-                .count();
-            let crossing = self
-                .router
-                .config
-                .crossing_penalty
-                .saturating_mul(scale)
-                .saturating_mul(u64::try_from(crossings).unwrap_or(u64::MAX));
             emit(
                 (),
                 (next, here),
@@ -645,16 +675,6 @@ fn straight_on(a: Point, b: Point, c: Point) -> bool {
         + (i128::from(b.y) - i128::from(a.y)) * (i128::from(c.y) - i128::from(b.y));
 
     orient(a, b, c) == 0 && forward > 0
-}
-
-/// Whether segments `a b` and `p q` cross at a point interior to both.
-fn properly_cross(a: Point, b: Point, p: Point, q: Point) -> bool {
-    let d1 = orient(a, b, p).signum();
-    let d2 = orient(a, b, q).signum();
-    let d3 = orient(p, q, a).signum();
-    let d4 = orient(p, q, b).signum();
-
-    d1 * d2 < 0 && d3 * d4 < 0
 }
 
 /// A fixed-point lower bound, rounded down, on the length of any path from `u` to `v`
