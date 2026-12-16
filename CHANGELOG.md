@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.1](https://github.com/sunsided/connector-routing/compare/v0.3.0...v0.3.1) - 2026-12-16
+
+### Changed
+
+- Upgrade dependencies
+- Upgrade proptest
+
+### Fixed
+
+- Correct the design notes on crossing reduction and capacity ([#18](https://github.com/sunsided/connector-routing/pull/18))
+- Correct the design notes on crossing reduction and capacity
+
 ## [0.3.0](https://github.com/sunsided/connector-routing/compare/v0.2.0...v0.3.0) - 2026-12-13
 
 ### Changed
