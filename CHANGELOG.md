@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.2](https://github.com/sunsided/connector-routing/compare/v0.3.1...v0.3.2) - 2026-12-28
+
+### Changed
+
+- bump typescript from 7.0.2 to 7.1.2 in /wasm in the npm-minor-patch group ([#22](https://github.com/sunsided/connector-routing/pull/22))
+- Point the homepage to planningandsearch.rs
+
 ## [0.3.1](https://github.com/sunsided/connector-routing/compare/v0.3.0...v0.3.1) - 2026-12-16
 
 ### Changed
